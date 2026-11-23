@@ -555,7 +555,7 @@ function renderGoals(){
     card("Tracked Share",teamGoals?pct(tracked/teamGoals):"—","recorded player goals / team goals")
   ].join("");
   const goalTypeColors={"League":"#c83d4d","Tournament":"#2878b5","Friendly":"#26966f","Winter League":"#8b63b6","Cup":"#d18a27"};
-  const goalTypes=[...new Set(g.map(r=>String(r["Game Type"]||"Other").trim()||"Other"))].sort((a,b)=>a.localeCompare(b));
+  const goalTypes=[...new Set(g.map(r=>String(r["Game Type"]||"Other").trim()||"Other"))].sort((a,b)=>a==="Friendly"?1:b==="Friendly"?-1:a.localeCompare(b));
   const colorForGoalType=(type,index)=>goalTypeColors[type]||["#64748b","#0f9d9a","#b7791f","#7c6bb1","#d45d79","#548c68"][index%6];
   const goalTypeColorMap=Object.fromEntries(goalTypes.map((type,i)=>[type,colorForGoalType(type,i)]));
   const playerTypeTotals={};
@@ -574,26 +574,23 @@ function renderGoals(){
     return `<div class="barrow"><div><b>${esc(p)}</b></div><div><div class="goal-type-stack" style="width:${n/maxPlayerGoals*100}%">${stack}</div></div><div>${fmt(n)}</div></div>`;
   }).join("");
   document.getElementById("playerBars").innerHTML=(positive.length?goalPlayerRows+goalTypeLegend:`<div class="empty">No recorded goals match the filters.</div>`);
-  const eligible = new Set(g.map(r=>`${r.Date}|${r.Opponent}`));
+  const eligible = new Map(g.map(r=>[`${r.Date}|${r.Opponent}`,String(r["Game Type"]||"Other").trim()||"Other"]));
   const assistTypeTotals={};
   GOAL_PLAYERS.forEach(p=>{assistTypeTotals[p]={};goalTypes.forEach(t=>assistTypeTotals[p][t]=0);});
-  const gameTypeByKey={};
-  g.forEach(r=>{gameTypeByKey[`${r.Date}|${r.Opponent}`]=String(r["Game Type"]||"Other").trim()||"Other";});
   ASSISTS.forEach(a=>{
-    const key=`${a.Date}|${a.Opponent}`;
-    if(eligible.has(key)){
-      const type=gameTypeByKey[key]||"Other";
+    const type=eligible.get(`${a.Date}|${a.Opponent}`);
+    if(type!==undefined){
       if(!assistTypeTotals[a.Assist]) assistTypeTotals[a.Assist]={};
       assistTypeTotals[a.Assist][type]=(assistTypeTotals[a.Assist][type]||0)+1;
     }
   });
-  const assistRows=Object.entries(assistTypeTotals).map(([p,byType])=>[p,Object.values(byType).reduce((sum,n)=>sum+(Number(n)||0),0)])
-    .filter(x=>x[1]>0).sort((a,b)=>b[1]-a[1] || a[0].localeCompare(b[0]));
-  const assistMax=assistRows.length?assistRows[0][1]:1;
+  const assistRows=Object.entries(assistTypeTotals).map(([p,totals])=>[p,goalTypes.reduce((sum,t)=>sum+(totals[t]||0),0)])
+    .filter(([,n])=>n>0).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0]));
+  const maxPlayerAssists=assistRows.length?Math.max(...assistRows.map(x=>x[1])):1;
   const assistPlayerRows=assistRows.map(([p,n])=>{
     const segments=goalTypes.map(t=>({type:t,count:assistTypeTotals[p][t]||0})).filter(x=>x.count>0);
-    const stack=segments.map(x=>`<div class="goal-type-segment" title="${esc(x.type)}: ${fmt(x.count)}" style="width:${x.count/n*100}%;background:${goalTypeColorMap[x.type]||"#64748b"}"></div>`).join("");
-    return `<div class="barrow"><div><b>${esc(p)}</b></div><div><div class="goal-type-stack" style="width:${n/assistMax*100}%">${stack}</div></div><div>${fmt(n)}</div></div>`;
+    const stack=segments.map(x=>`<div class="goal-type-segment" title="${esc(x.type)}: ${fmt(x.count)}" style="width:${x.count/n*100}%;background:${goalTypeColorMap[x.type]}"></div>`).join("");
+    return `<div class="barrow"><div><b>${esc(p)}</b></div><div><div class="goal-type-stack" style="width:${n/maxPlayerAssists*100}%">${stack}</div></div><div>${fmt(n)}</div></div>`;
   }).join("");
   document.getElementById("playerAssists").innerHTML=assistRows.length?assistPlayerRows+goalTypeLegend:`<div class="empty">No recorded assists match the filters.</div>`;
   const comboCounts = {};
