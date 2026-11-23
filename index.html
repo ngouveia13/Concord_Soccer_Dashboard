@@ -67,6 +67,12 @@ tr:hover td{background:#fafafa}
 .bar{height:100%;background:var(--accent);border-radius:5px}
 .bar.green{background:var(--green)}
 .bar.gold{background:#d69e2e}
+.goal-type-stack{height:18px;background:#edf0f2;border-radius:5px;overflow:hidden;display:flex}
+.goal-type-segment{height:100%;min-width:0;transition:width .2s}
+.goal-type-legend{display:flex;flex-wrap:wrap;gap:8px 14px;margin:8px 0 14px;font-size:.78rem;color:var(--muted)}
+.goal-type-key{display:inline-flex;align-items:center;gap:5px}
+.goal-type-swatch{width:10px;height:10px;border-radius:3px;display:inline-block}
+.goal-type-breakdown{font-size:.72rem;color:var(--muted);margin-top:3px;line-height:1.3}
 .season-stack{height:100%;display:flex;overflow:hidden;border-radius:5px}
 .season-stack .season-segment{height:100%;min-width:0}
 .season-stack .season-win{background:var(--green)}
@@ -212,7 +218,7 @@ tr.highlight-row td{background:rgba(220,38,38,.10);font-weight:600}
       <div class="kpi-note">Player goal fields are recorded in the Game Log. They are fully reconciled to team goals in the 2025-26 and 2026-27 records, but earlier seasons have incomplete player-level goal attribution. Team goals remain the authoritative total.</div>
       <div class="cards" id="goalCards"></div>
       <div class="grid2">
-        <div class="panel"><h3>Goals by Player</h3><div id="playerBars"></div></div>
+        <div class="panel"><h3>Goals by Player</h3><div class="small">Player goal totals are divided by Game Type; each color represents a different type of game.</div><div id="playerBars"></div></div>
         <div class="panel"><h3>Assists</h3><div class="kpi-note">Assists began being tracked in October 2026. Totals reflect recorded assist events only.</div><div id="playerAssists"></div></div>
       </div>
       <div class="panel">
@@ -548,18 +554,48 @@ function renderGoals(){
     card("Players with Goals",positive.length,`${rows.length} player fields in Game Log`),
     card("Tracked Share",teamGoals?pct(tracked/teamGoals):"—","recorded player goals / team goals")
   ].join("");
-  const max=positive.length?positive[0][1]:1;
-  document.getElementById("playerBars").innerHTML=positive.map(([p,n])=>
-    `<div class="barrow"><div><b>${esc(p)}</b></div><div class="barbg"><div class="bar" style="width:${n/max*100}%"></div></div><div>${fmt(n)}</div></div>`
-  ).join("") || `<div class="empty">No recorded goals match the filters.</div>`;
+  const goalTypeColors={"League":"#c83d4d","Tournament":"#2878b5","Friendly":"#26966f","Winter League":"#8b63b6","Cup":"#d18a27"};
+  const goalTypes=[...new Set(g.map(r=>String(r["Game Type"]||"Other").trim()||"Other"))].sort((a,b)=>a.localeCompare(b));
+  const colorForGoalType=(type,index)=>goalTypeColors[type]||["#64748b","#0f9d9a","#b7791f","#7c6bb1","#d45d79","#548c68"][index%6];
+  const goalTypeColorMap=Object.fromEntries(goalTypes.map((type,i)=>[type,colorForGoalType(type,i)]));
+  const playerTypeTotals={};
+  GOAL_PLAYERS.forEach(p=>{playerTypeTotals[p]={};goalTypes.forEach(t=>playerTypeTotals[p][t]=0);});
+  g.forEach(r=>{
+    const type=String(r["Game Type"]||"Other").trim()||"Other";
+    GOAL_PLAYERS.forEach(p=>{
+      if(r[p]!==null && r[p]!==undefined && r[p]!=="") playerTypeTotals[p][type]=(playerTypeTotals[p][type]||0)+(Number(r[p])||0);
+    });
+  });
+  const goalTypeLegend=`<div class="goal-type-legend">${goalTypes.map(t=>`<span class="goal-type-key"><i class="goal-type-swatch" style="background:${goalTypeColorMap[t]}"></i>${esc(t)}</span>`).join("")}</div>`;
+  const maxPlayerGoals=positive.length?Math.max(...positive.map(x=>x[1])):1;
+  const goalPlayerRows=positive.map(([p,n])=>{
+    const segments=goalTypes.map(t=>({type:t,count:playerTypeTotals[p][t]||0})).filter(x=>x.count>0);
+    const stack=segments.map(x=>`<div class="goal-type-segment" title="${esc(x.type)}: ${fmt(x.count)}" style="width:${x.count/n*100}%;background:${goalTypeColorMap[x.type]}"></div>`).join("");
+    return `<div class="barrow"><div><b>${esc(p)}</b></div><div><div class="goal-type-stack" style="width:${n/maxPlayerGoals*100}%">${stack}</div></div><div>${fmt(n)}</div></div>`;
+  }).join("");
+  document.getElementById("playerBars").innerHTML=(positive.length?goalPlayerRows+goalTypeLegend:`<div class="empty">No recorded goals match the filters.</div>`);
   const eligible = new Set(g.map(r=>`${r.Date}|${r.Opponent}`));
-  const assistCounts = {};
-  ASSISTS.forEach(a=>{ if(eligible.has(`${a.Date}|${a.Opponent}`)) assistCounts[a.Assist]=(assistCounts[a.Assist]||0)+1; });
-  const assistRows=Object.entries(assistCounts).sort((a,b)=>b[1]-a[1] || a[0].localeCompare(b[0]));
+  const assistTypeTotals={};
+  GOAL_PLAYERS.forEach(p=>{assistTypeTotals[p]={};goalTypes.forEach(t=>assistTypeTotals[p][t]=0);});
+  const gameTypeByKey={};
+  g.forEach(r=>{gameTypeByKey[`${r.Date}|${r.Opponent}`]=String(r["Game Type"]||"Other").trim()||"Other";});
+  ASSISTS.forEach(a=>{
+    const key=`${a.Date}|${a.Opponent}`;
+    if(eligible.has(key)){
+      const type=gameTypeByKey[key]||"Other";
+      if(!assistTypeTotals[a.Assist]) assistTypeTotals[a.Assist]={};
+      assistTypeTotals[a.Assist][type]=(assistTypeTotals[a.Assist][type]||0)+1;
+    }
+  });
+  const assistRows=Object.entries(assistTypeTotals).map(([p,byType])=>[p,Object.values(byType).reduce((sum,n)=>sum+(Number(n)||0),0)])
+    .filter(x=>x[1]>0).sort((a,b)=>b[1]-a[1] || a[0].localeCompare(b[0]));
   const assistMax=assistRows.length?assistRows[0][1]:1;
-  document.getElementById("playerAssists").innerHTML=assistRows.map(([p,n])=>
-    `<div class="barrow"><div>${esc(p)}</div><div class="barbg"><div class="bar green" style="width:${n/assistMax*100}%"></div></div><div>${fmt(n)}</div></div>`
-  ).join("") || `<div class="empty">No recorded assists match the filters.</div>`;
+  const assistPlayerRows=assistRows.map(([p,n])=>{
+    const segments=goalTypes.map(t=>({type:t,count:assistTypeTotals[p][t]||0})).filter(x=>x.count>0);
+    const stack=segments.map(x=>`<div class="goal-type-segment" title="${esc(x.type)}: ${fmt(x.count)}" style="width:${x.count/n*100}%;background:${goalTypeColorMap[x.type]||"#64748b"}"></div>`).join("");
+    return `<div class="barrow"><div><b>${esc(p)}</b></div><div><div class="goal-type-stack" style="width:${n/assistMax*100}%">${stack}</div></div><div>${fmt(n)}</div></div>`;
+  }).join("");
+  document.getElementById("playerAssists").innerHTML=assistRows.length?assistPlayerRows+goalTypeLegend:`<div class="empty">No recorded assists match the filters.</div>`;
   const comboCounts = {};
   ASSISTS.forEach(a=>{
     if(eligible.has(`${a.Date}|${a.Opponent}`)){
